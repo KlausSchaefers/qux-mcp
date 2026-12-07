@@ -8,6 +8,15 @@ import { toFileName } from './html.js'
 export const SCREEN_GAP = 64
 
 /**
+ * Where the first screens of an empty app go: the editor opens an app at
+ * zoom 1 with the canvas moved by canvasStartX/Y (-1000, Render.vue), so
+ * the view starts at 1000,1000 of the model, and its agent keeps
+ * VIEWPORT_INSET (40, AIController) from the edge. At 0,0 the screens are
+ * out of the view, top left of it.
+ */
+export const EMPTY_APP_ORIGIN = { x: 1040, y: 1040 }
+
+/**
  * Turns the screens HTML2QUX made into a fragment that can be added to the
  * app (POST /rest/ai/apps/:appID/screens.json), the way the editor adds the
  * result of its own agent (AIController.addAiResult):
@@ -22,11 +31,15 @@ export const SCREEN_GAP = 64
  *
  * @param {object} model the app as it is now
  * @param {Array<{name: string, app: object, links?: Array<{qid, to}>}>} parsed one per screen
- * @param {{images?: Map<string, {url: string, w: number, h: number}>}} options
+ * @param {{images?: Map<string, {url: string, w: number, h: number}>,
+ *   replace?: Array<object|null>}} options replace[i] is the screen of the
+ *   app parsed[i] replaces: it takes its place, its name and whether it is
+ *   the start screen (update_screens deletes the old one afterwards)
  * @returns {{fragment: object, screens: Array<{id, name, widgets, warnings}>, warnings: string[]}}
  */
 export function buildFragment (model, parsed, options = {}) {
   const images = options.images || new Map()
+  const replace = options.replace || []
   let lastUUID = Number(model.lastUUID) || 10000
   const getUUID = () => lastUUID++ + '_' + Math.round(Math.random() * 100000)
 
@@ -35,8 +48,9 @@ export function buildFragment (model, parsed, options = {}) {
   const warnings = []
   const pendingLinks = []
 
-  const takenNames = new Set(Object.values(model.screens || {}).map(s => s.name))
-  const hasStart = Object.values(model.screens || {}).some(s => s.props && s.props.start)
+  const replaced = new Set(replace.filter(Boolean).map(s => s.id))
+  const takenNames = new Set(Object.values(model.screens || {}).filter(s => !replaced.has(s.id)).map(s => s.name))
+  const hasStart = Object.values(model.screens || {}).some(s => s.props && s.props.start && !replaced.has(s.id))
   let z = maxZ(model.widgets) + 1
   const origin = getStartPosition(model)
   let x = origin.x
@@ -47,8 +61,9 @@ export function buildFragment (model, parsed, options = {}) {
       throw new Error(`The importer made no screen of "${name}"`)
     }
     const screenWarnings = getImportWarnings(app, source)
-    const dx = x - source.x
-    const dy = origin.y - source.y
+    const old = replace[index] || null
+    const dx = (old ? old.x : x) - source.x
+    const dy = (old ? old.y : origin.y) - source.y
 
     const widgetIds = {}
     Object.keys(app.widgets || {}).forEach(oldId => {
@@ -66,14 +81,17 @@ export function buildFragment (model, parsed, options = {}) {
     const screenId = 's' + getUUID()
     const screen = Object.assign({}, source, {
       id: screenId,
-      name: uniqueName(name, takenNames),
+      name: uniqueName(old ? old.name : name, takenNames),
       x: source.x + dx,
       y: source.y + dy,
       children: (source.children || []).filter(id => widgetIds[id]).map(id => widgetIds[id])
     })
-    screen.props = Object.assign({}, screen.props, { start: !hasStart && index === 0 })
+    const start = old ? Boolean(old.props && old.props.start) : !hasStart && index === 0
+    screen.props = Object.assign({}, screen.props, { start })
     fragment.screens[screenId] = screen
-    x += screen.w + SCREEN_GAP
+    if (!old) {
+      x += screen.w + SCREEN_GAP
+    }
 
     addGroups(app.groups || {}, widgetIds, fragment.groups, getUUID)
 
@@ -86,7 +104,7 @@ export function buildFragment (model, parsed, options = {}) {
       }
     })
 
-    report.push({ id: screenId, name: screen.name, requested: name, widgets: screen.children.length, warnings: screenWarnings })
+    report.push({ id: screenId, name: screen.name, requested: name, replaces: old ? old.id : null, widgets: screen.children.length, warnings: screenWarnings })
   })
 
   pendingLinks.forEach(link => {
@@ -196,13 +214,13 @@ function getImportWarnings (app, screen) {
 }
 
 /**
- * Right of the screens there are, aligned with the top one, or 0,0 in an
- * empty app.
+ * Right of the screens there are, aligned with the top one, or where the
+ * editor shows an empty app.
  */
 function getStartPosition (model) {
   const screens = Object.values(model.screens || {})
   if (screens.length === 0) {
-    return { x: 0, y: 0 }
+    return { ...EMPTY_APP_ORIGIN }
   }
   return {
     x: Math.max(...screens.map(s => (s.x || 0) + (s.w || 0))) + SCREEN_GAP * 2,
@@ -212,7 +230,7 @@ function getStartPosition (model) {
 
 function findScreen (ref, created, model) {
   const needle = String(ref).trim().toLowerCase()
-  const own = created.find(s => s.name.toLowerCase() === needle || s.requested.toLowerCase() === needle || s.id === ref)
+  const own = created.find(s => s.name.toLowerCase() === needle || s.requested.toLowerCase() === needle || s.id === ref || s.replaces === ref)
   if (own) {
     return own.id
   }

@@ -82,6 +82,15 @@ export class QuxClient {
   }
 
   /**
+   * Deletes screens with their widgets, groups and links (needs apps:write).
+   * redirect maps a deleted screen to the one that replaces it: the links
+   * to it and the start screen move there (AIRest.deleteScreens).
+   */
+  deleteScreens (appId, screens, redirect = {}) {
+    return this.post(`/rest/ai/apps/${encodeURIComponent(appId)}/screens/delete.json`, { screens, redirect })
+  }
+
+  /**
    * Uploads an image to an app (needs apps:write), like the editor does.
    * @returns {{url: string, width: number, height: number}} url is "<appID>/<file>"
    */

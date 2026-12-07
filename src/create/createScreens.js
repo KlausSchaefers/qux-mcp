@@ -2,6 +2,7 @@ import path from 'path'
 import { ApiError } from '../QuxClient.js'
 import { prepareHTML, toFileName } from './html.js'
 import { buildFragment } from './ScreenImport.js'
+import { findScreen } from '../handoff/DesignHandoff.js'
 
 export const MAX_SCREENS = 10
 
@@ -26,6 +27,57 @@ const IMAGE_TYPES = {
  *   images?: Array<{name: string, data: string, mimeType?: string}>}} options
  */
 export async function createScreens ({ client, renderer, app: appRef, screens, images = [] }) {
+  return importScreens({ client, renderer, appRef, screens, images })
+}
+
+/**
+ * Replaces screens of an app with new HTML: the new screen takes the place,
+ * the name and the start flag of the old one, the links of other screens
+ * to the old one go to it, then the old one is deleted. A screen that
+ * could not be imported stays as it was.
+ *
+ * @param {{screens: Array<{screen: string, html: string, name?: string, height?: number}>}} options
+ */
+export async function updateScreens ({ client, renderer, app: appRef, screens, images = [] }) {
+  const res = await importScreens({ client, renderer, appRef, screens, images, replace: true })
+  const redirect = {}
+  res.screens.forEach(s => {
+    if (s.replaces) {
+      redirect[s.replaces] = s.id
+    }
+  })
+  const old = Object.keys(redirect)
+  if (old.length) {
+    await client.deleteScreens(res.app.id, old, redirect)
+  }
+  return res
+}
+
+/**
+ * Deletes screens of an app by id or name, with their widgets and links.
+ */
+export async function deleteScreens ({ client, app: appRef, screens }) {
+  if (!screens || screens.length === 0) {
+    throw new ApiError(400, 'No screens, give the id or the name of each screen to delete')
+  }
+  const ref = await client.resolveApp(appRef)
+  const model = await client.getApp(ref.id)
+  const found = screens.map(s => resolveScreen(model, s))
+  const ids = [...new Set(found.map(s => s.id))]
+  const res = await client.deleteScreens(model.id, ids)
+  return { app: model, screens: ids.map(id => model.screens[id]), widgets: res && res.widgets, lines: res && res.lines }
+}
+
+function resolveScreen (model, ref) {
+  const screen = findScreen(model, ref)
+  if (!screen) {
+    const names = Object.values(model.screens || {}).map(s => `"${s.name}" (${s.id})`).join(', ')
+    throw new ApiError(404, `No screen "${ref}" in "${model.name}". The screens are: ${names || 'none'}`)
+  }
+  return screen
+}
+
+async function importScreens ({ client, renderer, appRef, screens, images = [], replace = false }) {
   if (!screens || screens.length === 0) {
     throw new ApiError(400, 'No screens, add at least one with a name and its html')
   }
@@ -42,23 +94,31 @@ export async function createScreens ({ client, renderer, app: appRef, screens, i
   const ref = await client.resolveApp(appRef)
   const model = await client.getApp(ref.id)
   const size = model.screenSize || { w: 375, h: 667 }
+  // update_screens: the screen each one replaces, found before anything is rendered
+  const targets = replace ? screens.map(s => resolveScreen(model, s.screen)) : []
+  if (replace && new Set(targets.map(t => t.id)).size !== targets.length) {
+    throw new ApiError(400, 'Each screen can be updated once per call')
+  }
 
-  const results = await Promise.allSettled(screens.map(async screen => {
+  const results = await Promise.allSettled(screens.map(async (screen, i) => {
     const { html, links } = prepareHTML(screen.html)
-    const app = await renderer.parse(html, size.w, screen.height || size.h, {
+    const app = await renderer.parse(html, size.w, screen.height || (replace ? targets[i].h : size.h), {
       files,
       customFonts: model.fonts,
       lastUUID: Number(model.lastUUID) || 10000
     })
-    return { name: screen.name, app, links }
+    return { name: screen.name || (replace ? targets[i].name : 'Screen'), app, links }
   }))
   const parsed = []
   const failed = []
+  const replaced = []
   results.forEach((r, i) => {
+    const label = screens[i].name || (replace ? targets[i].name : `#${i + 1}`)
     if (r.status === 'fulfilled') {
       parsed.push(r.value)
+      replaced.push(replace ? Object.assign({}, targets[i], screens[i].name ? { name: screens[i].name } : {}) : null)
     } else {
-      failed.push(`"${screens[i].name}" could not be imported: ${r.reason && r.reason.message}`)
+      failed.push(`"${label}" could not be imported${replace ? ' and was left as it was' : ''}: ${r.reason && r.reason.message}`)
     }
   })
   if (parsed.length === 0) {
@@ -66,7 +126,7 @@ export async function createScreens ({ client, renderer, app: appRef, screens, i
   }
 
   const uploaded = await uploadUsedImages(client, model.id, parsed, files)
-  const { fragment, screens: created, warnings } = buildFragment(model, parsed, { images: uploaded })
+  const { fragment, screens: created, warnings } = buildFragment(model, parsed, { images: uploaded, replace: replaced })
   await client.addScreens(model.id, fragment)
   return {
     app: model,

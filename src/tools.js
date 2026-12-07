@@ -2,7 +2,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import * as Handoff from './handoff/DesignHandoff.js'
 import { AuthError, ApiError } from './QuxClient.js'
-import { createScreens, MAX_SCREENS } from './create/createScreens.js'
+import { createScreens, updateScreens, deleteScreens, MAX_SCREENS } from './create/createScreens.js'
 import { toDesignTokens } from './create/tokens.js'
 
 export const SERVER_NAME = 'quant-ux'
@@ -36,7 +36,7 @@ To recreate the UI of a codebase in Quant-UX (needs the user to allow "Create ap
    - Use the token values (CSS variables are fine), elements that use the same value are linked to the same token.
    - Icons as inline <svg>. Images: an https URL, or a file of the codebase passed in images and used by its name (<img src="logo.png">).
    - data-link="<screen name>" on an element makes it open that screen in the prototype.
-5. Check the result with get_screen_handoff and fix big differences with another create_screens call.`
+5. Check the result with get_screen_handoff. Fix a screen with update_screens (new HTML, same place, name and incoming links), remove one with delete_screens.`
 
 const appParam = z.string().describe('The app: its id or its name, from list_apps')
 
@@ -198,8 +198,15 @@ export function createMcpServer ({ client, imageUrl: signImageUrl, renderer }) {
 
   const writeTool = (name, config, handler) => tool(name, {
     ...config,
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false }
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false, ...(config.annotations || {}) }
   }, handler)
+
+  const htmlParam = z.string().min(1).describe('A self-contained HTML document: inline <style>, no scripts, icons as inline <svg>')
+  const imagesParam = z.array(z.object({
+    name: z.string().describe('The name the HTML uses, e.g. "logo.png" in <img src="logo.png">'),
+    data: z.string().describe('The file, base64'),
+    mimeType: z.string().optional().describe('image/png, image/jpeg, image/gif, image/webp or image/svg+xml')
+  })).max(50).optional().describe('Image files of the codebase the screens show')
 
   writeTool('create_app', {
     title: 'Create app',
@@ -231,14 +238,10 @@ export function createMcpServer ({ client, imageUrl: signImageUrl, renderer }) {
       app: appParam,
       screens: z.array(z.object({
         name: z.string().min(1).max(80).describe('The name of the screen, e.g. "Login"'),
-        html: z.string().min(1).describe('A self-contained HTML document: inline <style>, no scripts, icons as inline <svg>'),
+        html: htmlParam,
         height: z.number().int().min(100).max(20000).optional().describe('The viewport height, default the one of the app. The screen grows with its content.')
       })).min(1).max(MAX_SCREENS),
-      images: z.array(z.object({
-        name: z.string().describe('The name the HTML uses, e.g. "logo.png" in <img src="logo.png">'),
-        data: z.string().describe('The file, base64'),
-        mimeType: z.string().optional().describe('image/png, image/jpeg, image/gif, image/webp or image/svg+xml')
-      })).max(50).optional().describe('Image files of the codebase the screens show')
+      images: imagesParam
     }
   }, async ({ app, screens, images }) => {
     if (!renderer) {
@@ -260,6 +263,49 @@ export function createMcpServer ({ client, imageUrl: signImageUrl, renderer }) {
     }
     lines.push('', 'The user sees the screens after reloading the app in Quant-UX. Check a screen with get_screen_handoff.')
     return result(lines.join('\n'))
+  })
+
+  writeTool('update_screens', {
+    title: 'Update screens',
+    description: `Replaces screens of an app with new HTML, made like in create_screens. The new screen keeps the place, the name (or the new name you give) and the start flag of the old one, and the links of other screens to it; the old screen with its elements is deleted. Use it to fix a screen instead of adding it again. Up to ${MAX_SCREENS} screens per call.`,
+    annotations: { destructiveHint: true },
+    inputSchema: {
+      app: appParam,
+      screens: z.array(z.object({
+        screen: screenParam,
+        html: htmlParam,
+        name: z.string().min(1).max(80).optional().describe('A new name, default the one it has'),
+        height: z.number().int().min(100).max(20000).optional().describe('The viewport height, default the one of the screen')
+      })).min(1).max(MAX_SCREENS),
+      images: imagesParam
+    }
+  }, async ({ app, screens, images }) => {
+    if (!renderer) {
+      throw new ApiError(503, 'This server cannot update screens, it has no browser to import the HTML')
+    }
+    const res = await updateScreens({ client, renderer, app, screens, images })
+    const lines = [
+      `Updated ${res.screens.length} screens of "${res.app.name}" (id: ${res.app.id}):`,
+      ...res.screens.map(s => `- ${s.name} (id: ${s.id}, was ${s.replaces}): ${s.widgets} elements${s.warnings.length ? '\n' + s.warnings.map(w => `  ! ${w}`).join('\n') : ''}`)
+    ]
+    if (res.warnings.length) {
+      lines.push('', 'Warnings:', ...res.warnings.map(w => `- ${w}`))
+    }
+    lines.push('', 'The user sees the change after reloading the app in Quant-UX.')
+    return result(lines.join('\n'))
+  })
+
+  writeTool('delete_screens', {
+    title: 'Delete screens',
+    description: 'Deletes screens of an app with their elements and the links from and to them. It cannot be undone from here: delete only screens the user asked to remove or that you made in this conversation.',
+    annotations: { destructiveHint: true, idempotentHint: true },
+    inputSchema: {
+      app: appParam,
+      screens: z.array(screenParam).min(1).max(50)
+    }
+  }, async ({ app, screens }) => {
+    const res = await deleteScreens({ client, app, screens })
+    return result(`Deleted ${res.screens.length} screens of "${res.app.name}": ${res.screens.map(s => `${s.name} (${s.id})`).join(', ')}. ${res.widgets || 0} elements and ${res.lines || 0} links went with them.`)
   })
 
   return server

@@ -5,8 +5,8 @@ import path from 'path'
 import { fileURLToPath } from 'url'
 import { prepareHTML, toFileName } from '../src/create/html.js'
 import { toDesignTokens } from '../src/create/tokens.js'
-import { buildFragment, SCREEN_GAP } from '../src/create/ScreenImport.js'
-import { createScreens } from '../src/create/createScreens.js'
+import { buildFragment, SCREEN_GAP, EMPTY_APP_ORIGIN } from '../src/create/ScreenImport.js'
+import { createScreens, updateScreens, deleteScreens } from '../src/create/createScreens.js'
 import { Renderer, HOST, FILES_PREFIX } from '../src/create/Renderer.js'
 import { ApiError } from '../src/QuxClient.js'
 
@@ -182,9 +182,29 @@ test('buildFragment() makes a design system for an app without one', () => {
   const tokens = Object.values(fragment.designtokens)
   assert.ok(tokens.some(t => t.type === 'color' && t.value === '#2563eb'))
   const screens = Object.values(fragment.screens)
-  assert.equal(screens[0].x, 0)
+  // where the editor shows an empty app, not at 0,0 out of the view
+  assert.deepEqual([screens[0].x, screens[0].y], [EMPTY_APP_ORIGIN.x, EMPTY_APP_ORIGIN.y])
+  assert.equal(screens[1].x, EMPTY_APP_ORIGIN.x + 375 + SCREEN_GAP)
   // the first screen of an empty app is the start screen
   assert.deepEqual(screens.map(s => s.props.start), [true, false, false])
+})
+
+test('buildFragment() puts a replacing screen where the old one is, with its name and start flag', () => {
+  const model = existingApp()
+  const { fragment, screens } = buildFragment(model, [
+    { name: 'Home', app: importedApp(1), links: [] },
+    { name: 'Login', app: importedApp(2), links: [{ qid: 'qux-link-1', to: 'Home' }] }
+  ], { replace: [model.screens.sHome, null] })
+  const [home, login] = screens.map(s => fragment.screens[s.id])
+  // the name is free again, no "Home 2"
+  assert.equal(home.name, 'Home')
+  assert.deepEqual([home.x, home.y], [100, 50])
+  assert.equal(home.props.start, true)
+  assert.equal(screens[0].replaces, 'sHome')
+  // a new screen still goes right of the others, and the link goes to the new Home
+  assert.equal(login.x, 100 + 375 + SCREEN_GAP * 2)
+  assert.equal(login.props.start, false)
+  assert.equal(Object.values(fragment.lines)[0].to, home.id)
 })
 
 test('buildFragment() warns about what did not work', () => {
@@ -214,9 +234,50 @@ function fakeClient (model) {
     addScreens: async (appId, fragment) => {
       calls.fragments.push(fragment)
       return { appID: appId }
+    },
+    deleteScreens: async (appId, screens, redirect) => {
+      calls.deletes = calls.deletes || []
+      calls.deletes.push({ appId, screens, redirect })
+      return { widgets: 3, lines: 1 }
     }
   }
 }
+
+test('updateScreens() adds the new screen in place of the old one, then deletes the old one', async () => {
+  const client = fakeClient(Object.assign(existingApp(), { id: 'app1', name: 'Shop', screenSize: { w: 375, h: 812 } }))
+  const renderer = {
+    parse: async (html, w, h) => {
+      assert.equal(h, 812)
+      if (html.includes('broken')) {
+        throw new Error('timeout')
+      }
+      return importedApp()
+    }
+  }
+  const res = await updateScreens({ client, renderer, app: 'Shop', screens: [{ screen: 'home', html: '<div>new</div>' }] })
+  const added = Object.values(client.calls.fragments[0].screens)[0]
+  assert.equal(added.name, 'Home')
+  assert.deepEqual([added.x, added.y], [100, 50])
+  assert.deepEqual(client.calls.deletes, [{ appId: 'app1', screens: ['sHome'], redirect: { sHome: added.id } }])
+  assert.equal(res.screens[0].replaces, 'sHome')
+
+  // a screen that does not import stays, nothing is deleted
+  const failing = fakeClient(Object.assign(existingApp(), { id: 'app1', name: 'Shop' }))
+  await assert.rejects(updateScreens({ client: failing, renderer, app: 'Shop', screens: [{ screen: 'Home', html: '<div>broken</div>' }] }), /left as it was/)
+  assert.equal(failing.calls.deletes, undefined)
+
+  await assert.rejects(updateScreens({ client, renderer, app: 'Shop', screens: [{ screen: 'Nope', html: 'x' }] }), /No screen "Nope".*"Home" \(sHome\)/)
+  await assert.rejects(updateScreens({ client, renderer, app: 'Shop', screens: [{ screen: 'Home', html: 'x' }, { screen: 'sHome', html: 'y' }] }), /once per call/)
+})
+
+test('deleteScreens() deletes the screens by name or id', async () => {
+  const client = fakeClient(Object.assign(existingApp(), { id: 'app1', name: 'Shop' }))
+  const res = await deleteScreens({ client, app: 'Shop', screens: ['home', 'sHome'] })
+  assert.deepEqual(client.calls.deletes, [{ appId: 'app1', screens: ['sHome'], redirect: undefined }])
+  assert.equal(res.widgets, 3)
+  await assert.rejects(deleteScreens({ client, app: 'Shop', screens: ['Nope'] }), /No screen "Nope"/)
+  await assert.rejects(deleteScreens({ client, app: 'Shop', screens: [] }), ApiError)
+})
 
 test('createScreens() uploads the images the screens show and adds them in one request', async () => {
   const client = fakeClient(Object.assign(existingApp(), { id: 'app1', name: 'Shop', screenSize: { w: 375, h: 812 } }))
