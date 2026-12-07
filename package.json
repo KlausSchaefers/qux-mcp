@@ -14,6 +14,7 @@
   },
   "scripts": {
     "start": "node bin/quant-ux-mcp.js",
+    "postinstall": "playwright install chromium-headless-shell",
     "test": "node --test test/*.test.js",
     "vendor": "node scripts/vendor.mjs",
     "e2e": "node scripts/e2e-oauth.mjs"
