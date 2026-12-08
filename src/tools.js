@@ -4,6 +4,7 @@ import * as Handoff from './handoff/DesignHandoff.js'
 import { AuthError, ApiError } from './QuxClient.js'
 import { createScreens, updateScreens, deleteScreens, MAX_SCREENS } from './create/createScreens.js'
 import { toDesignTokens } from './create/tokens.js'
+import { listElements, buildEditedScreen, MAX_EDITS } from './edit/ElementEdit.js'
 
 export const SERVER_NAME = 'quant-ux'
 
@@ -36,7 +37,13 @@ To recreate the UI of a codebase in Quant-UX (needs the user to allow "Create ap
    - Use the token values (CSS variables are fine), elements that use the same value are linked to the same token.
    - Icons as inline <svg>. Images: an https URL, or a file of the codebase passed in images and used by its name (<img src="logo.png">).
    - data-link="<screen name>" on an element makes it open that screen in the prototype.
-5. Check the result with get_screen_handoff. Fix a screen with update_screens (new HTML, same place, name and incoming links), remove one with delete_screens.`
+5. Check the result with get_screen_handoff. Fix a screen with update_screens (new HTML, same place, name and incoming links), remove one with delete_screens.
+
+To change elements of a screen that exists (needs "Create apps and add screens"), work like on a file of code: read, then edit.
+1. get_screen_elements lists the elements of a screen with their id, type, text and box (x, y, w, h relative to the screen), nested by what contains what. Narrow it with inside, area or text on a big screen.
+2. edit_elements moves, resizes, restyles, renames or deletes elements by id or by area, several edits in one call. Nothing is redrawn: the elements keep their style, tokens, groups and links.
+3. The screen and its elements get new ids with every edit_elements call: read the screen again before the next call.
+Use update_screens only for a new design of a whole screen: it makes every element again from HTML.`
 
 const appParam = z.string().describe('The app: its id or its name, from list_apps')
 
@@ -116,6 +123,31 @@ export function createMcpServer ({ client, imageUrl: signImageUrl, renderer }) {
         : 'The app has no design system yet. Take the values from the HTML of the screens.'
     ].join('\n')
     return result(text)
+  })
+
+  tool('get_screen_elements', {
+    title: 'Screen elements',
+    description: 'The elements of a screen as a list, like the lines of a file: id, type, layer name, text and box (x, y, w, h relative to the screen), nested by what contains what. Read it before edit_elements. On a big screen narrow it: inside (one element and what is in it), area (a box of the screen) or text (search).',
+    inputSchema: {
+      app: appParam,
+      screen: screenParam,
+      inside: z.string().optional().describe('The id of an element: only it and what is inside it'),
+      area: z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.number() }).optional().describe('Only the elements fully inside this box, relative to the screen'),
+      text: z.string().optional().describe('Only the elements whose text or layer name has this, case ignored'),
+      styles: z.boolean().optional().describe('true: with the main style values of each element')
+    }
+  }, async ({ app, screen, inside, area, text, styles }) => {
+    const model = await loadApp(client, app)
+    const found = findScreenOrThrow(model, screen)
+    let list
+    try {
+      list = listElements(model, found, { inside, area, text, styles })
+    } catch (err) {
+      throw new ApiError(400, err.message)
+    }
+    const head = `# ${found.name} (id: ${found.id}) ${found.w}x${found.h}, ${list.total} elements` +
+      (list.listed < list.total ? `, ${list.listed} listed${inside || area || text ? '' : ' (the rest: narrow with inside, area or text)'}` : '')
+    return result([head, '', ...list.lines].join('\n'))
   })
 
   tool('get_design_tokens', {
@@ -293,6 +325,51 @@ export function createMcpServer ({ client, imageUrl: signImageUrl, renderer }) {
     }
     lines.push('', 'The user sees the change after reloading the app in Quant-UX.')
     return result(lines.join('\n'))
+  })
+
+  writeTool('edit_elements', {
+    title: 'Edit elements',
+    description: `Changes elements of a screen in place, like an edit of a file: move, resize, restyle, rename or delete them, by id or by area. Nothing is redrawn, everything else on the screen stays as it is (style, design tokens, groups, links). Up to ${MAX_EDITS} edits per call, applied in order. The screen and its elements get new ids: the result has the new screen id, read the screen again with get_screen_elements before another call.`,
+    annotations: { destructiveHint: true },
+    inputSchema: {
+      app: appParam,
+      screen: screenParam,
+      edits: z.array(z.object({
+        op: z.enum(['move', 'set', 'delete', 'screen']).describe('move: by dx, dy. set: x, y, w, h, text, name, style of each selected element. delete. screen: h or name of the screen itself (no selection)'),
+        ids: z.array(z.string()).max(500).optional().describe('The ids of the elements, from get_screen_elements'),
+        area: z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.number() }).optional().describe('Instead of or with ids: every element fully inside this box, relative to the screen. E.g. everything below y=400 of a 1920x1500 screen: {x: 0, y: 400, w: 1920, h: 1100}'),
+        except: z.array(z.string()).max(500).optional().describe('Ids the area leaves out'),
+        contents: z.boolean().optional().describe('Default true: what is inside a selected element (the texts of a card) moves or goes with it. false: only the element itself'),
+        dx: z.number().optional().describe('move: px to the right, negative to the left'),
+        dy: z.number().optional().describe('move: px down, negative up'),
+        x: z.number().optional().describe('set: the new left edge, relative to the screen'),
+        y: z.number().optional().describe('set: the new top edge, relative to the screen'),
+        w: z.number().optional().describe('set: the new width. screen: not used'),
+        h: z.number().optional().describe('set: the new height. screen: the new height of the screen'),
+        text: z.string().optional().describe('set: the new text of a label or button'),
+        name: z.string().optional().describe('set: the new layer name. screen: the new name of the screen'),
+        style: z.record(z.any()).optional().describe('set: style values, e.g. {background: "#fff", color: "#111", fontSize: 14, fontWeight: 600, borderTopLeftRadius: 8, opacity: 1}')
+      })).min(1).max(MAX_EDITS)
+    }
+  }, async ({ app, screen, edits }) => {
+    const model = await loadApp(client, app)
+    const found = findScreenOrThrow(model, screen)
+    let edited
+    try {
+      edited = buildEditedScreen(model, found, edits)
+    } catch (err) {
+      throw new ApiError(400, err.message)
+    }
+    // the copy first, then the old screen with its links redirected to it
+    await client.addScreens(model.id, edited.fragment)
+    await client.deleteScreens(model.id, [edited.oldScreenId], { [edited.oldScreenId]: edited.screenId })
+    const after = edited.fragment.screens[edited.screenId]
+    return result([
+      `Edited "${after.name}" of "${model.name}". Its id is now ${edited.screenId} (was ${edited.oldScreenId}), ${after.children.length} elements, ${after.w}x${after.h}.`,
+      ...edited.report,
+      '',
+      'The elements have new ids: read the screen again with get_screen_elements before another edit. The user sees the change after reloading the app in Quant-UX.'
+    ].join('\n'))
   })
 
   writeTool('delete_screens', {
