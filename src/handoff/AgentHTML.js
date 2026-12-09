@@ -1,5 +1,4 @@
-import { QUX2HTML } from '../../vendor/editor.js'
-import { getTokenReferences, designSystemCSS } from './tokens.js'
+import { QUX2HTML, getTokenReferences, designSystemCSS } from '../../vendor/editor.js'
 
 /**
  * The icon font of the canvas (src/style/css/material17 of the app,

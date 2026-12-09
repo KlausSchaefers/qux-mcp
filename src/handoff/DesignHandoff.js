@@ -1,16 +1,15 @@
 /**
  * The design of an app as a coding agent needs it, from the app model alone
  * (no DOM, no canvas): the screens and how they link, the design tokens as
- * CSS or JSON, the HTML of a screen and its components. It builds on the
+ * CSS, JSON or a W3C design tokens file, the HTML of a screen and its components. It builds on the
  * code of the editor (vendor/editor.js), so the agent sees what the editor
  * agent works with.
  */
 import {
-  describeDesignSystem, editorDesignSystemCSS, getDesignSystemTokens, getSuggestedTokens, hasDesignSystem,
-  getRole, toCSS, ROLE_USAGE, TOKEN_TYPES, getElementGroups
+  describeDesignSystem, designSystemCSS, getDesignSystemTokens, getSuggestedTokens, hasDesignSystem,
+  getRole, toCSS, ROLE_USAGE, TOKEN_TYPES, getElementGroups, toDTCG
 } from '../../vendor/editor.js'
 import { AgentHTML } from './AgentHTML.js'
-import { designSystemCSS } from './tokens.js'
 
 /**
  * A screen by id or by name (case insensitive), null when there is none.
@@ -150,18 +149,27 @@ export function getDesignSystemSummary (model) {
  * The tokens as CSS (variables and text classes) or JSON. The CSS is ''
  * without a design system.
  */
+/**
+ * The design tokens as CSS (css), as a list with role and usage (json), or
+ * as a W3C design tokens file (dtcg) for Style Dictionary, Tokens Studio or
+ * Penpot.
+ */
 export function getTokens (model, format = 'css') {
-  return format === 'json' ? getTokenList(model) : designSystemCSS(model)
+  if (format === 'json') {
+    return getTokenList(model)
+  }
+  if (format === 'dtcg') {
+    return toDTCG(model).document
+  }
+  return designSystemCSS(model)
 }
 
 /**
- * The rules of the design system as the editor agent follows them, with the
- * CSS of the agents: the names of the HTML.
+ * The rules of the design system as the editor agent follows them. Their CSS
+ * has the names of the HTML (see TokenCSS in the editor).
  */
 export function getRules (model) {
-  const rules = describeDesignSystem(model)
-  const editorCSS = editorDesignSystemCSS(model)
-  return editorCSS ? rules.replace(editorCSS, designSystemCSS(model)) : rules
+  return describeDesignSystem(model)
 }
 
 /**

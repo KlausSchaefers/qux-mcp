@@ -3,7 +3,7 @@ import { z } from 'zod'
 import * as Handoff from './handoff/DesignHandoff.js'
 import { AuthError, ApiError } from './QuxClient.js'
 import { createScreens, updateScreens, deleteScreens, MAX_SCREENS } from './create/createScreens.js'
-import { toDesignTokens } from './create/tokens.js'
+import { toDesignTokens } from '../vendor/editor.js'
 import { listElements, buildEditedScreen, MAX_EDITS } from './edit/ElementEdit.js'
 
 export const SERVER_NAME = 'quant-ux'
@@ -152,15 +152,15 @@ export function createMcpServer ({ client, imageUrl: signImageUrl, renderer }) {
 
   tool('get_design_tokens', {
     title: 'Design tokens',
-    description: 'The design tokens of an app (colors with their role, text styles, radius, spacing, shadows). format=css gives CSS variables and text classes to paste, json gives the tokens with role, usage and value to map into a theme (e.g. Tailwind).',
+    description: 'The design tokens of an app (colors with their role, text styles, radius, spacing, shadows). format=css gives CSS variables and text classes to paste, json gives the tokens with role, usage and value to map into a theme (e.g. Tailwind), dtcg gives a W3C design tokens file (.tokens.json) for Style Dictionary, Tokens Studio or Penpot.',
     inputSchema: {
       app: appParam,
-      format: z.enum(['css', 'json']).default('css').describe('css (default) or json')
+      format: z.enum(['css', 'json', 'dtcg']).default('css').describe('css (default), json or dtcg')
     }
   }, async ({ app, format = 'css' }) => {
     const model = await loadApp(client, app)
     const tokens = Handoff.getTokens(model, format)
-    if (format === 'json') {
+    if (format === 'json' || format === 'dtcg') {
       return result(JSON.stringify(tokens, null, 2))
     }
     if (!tokens) {

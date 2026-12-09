@@ -8,8 +8,7 @@ import {
   getScreenHandoff, getDesignSystemSummary, getImages
 } from '../src/handoff/DesignHandoff.js'
 import { AgentHTML } from '../src/handoff/AgentHTML.js'
-import { designSystemCSS, getTokenReferences } from '../src/handoff/tokens.js'
-import { QUX2HTML } from '../vendor/editor.js'
+import { QUX2HTML, designSystemCSS, getTokenReferences } from '../vendor/editor.js'
 
 /**
  * The design of an app for agents (src/handoff) on top of the editor code
@@ -103,6 +102,10 @@ test('getTokens() as css and json, without the AI suggestions', () => {
   assert.equal(json.find(t => t.id === 'dtAI'), undefined)
   assert.deepEqual(getTokens(model, 'json'), json)
 
+  const dtcg = getTokens(model, 'dtcg')
+  assert.deepEqual(dtcg.color[json.find(t => t.id === 'dtPrimary').name].$value.hex, '#2563eb')
+  assert.ok(!JSON.stringify(dtcg).includes('dtAI'))
+
   const summary = getDesignSystemSummary(model)
   assert.equal(summary.hasDesignSystem, true)
   assert.equal(summary.tokens, 4)
@@ -114,6 +117,7 @@ test('getTokens() is empty without a design system', () => {
   assert.equal(getTokens(model, 'css'), '')
   assert.equal(getRules(model), '')
   assert.deepEqual(getTokens(model, 'json'), [])
+  assert.deepEqual(getTokens(model, 'dtcg'), {})
 })
 
 test('getRules() are the rules of the editor agent with the names of the HTML', () => {
