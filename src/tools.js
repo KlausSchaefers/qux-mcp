@@ -37,6 +37,8 @@ To recreate the UI of a codebase in Quant-UX (needs the user to allow "Create ap
    - Use the token values (CSS variables are fine), elements that use the same value are linked to the same token.
    - Icons as inline <svg>. Images: an https URL, or a file of the codebase passed in images and used by its name (<img src="logo.png">).
    - data-link="<screen name>" on an element makes it open that screen in the prototype.
+   - The main navigation: the same <nav> on every screen (in an <aside> sidebar, a <header> or a bottom bar), with only its items, each one an element with data-link="<screen name>" (text and an optional inline <svg> icon) and the current one with class="active" or aria-current="page". Quant-UX makes one screen with the menu and a section and turns every screen into the page of its item, like a real app.
+   - Tabs: role="tablist" with role="tab" items (only text, the chosen one aria-selected="true"), followed by their role="tabpanel". The panel becomes the screen of the chosen tab, the other tabs get a copy to change.
 5. Check the result with get_screen_handoff. Fix a screen with update_screens (new HTML, same place, name and incoming links), remove one with delete_screens.
 
 To change elements of a screen that exists (needs "Create apps and add screens"), work like on a file of code: read, then edit.
@@ -282,13 +284,16 @@ export function createMcpServer ({ client, imageUrl: signImageUrl, renderer }) {
     const res = await createScreens({ client, renderer, app, screens, images })
     const lines = [
       `Added ${res.screens.length} screens to "${res.app.name}" (id: ${res.app.id}):`,
-      ...res.screens.map(s => `- ${s.name} (id: ${s.id}): ${s.widgets} elements${s.warnings.length ? '\n' + s.warnings.map(w => `  ! ${w}`).join('\n') : ''}`)
+      ...res.screens.map(s => `- ${s.name} (id: ${s.id})${s.page ? ' page' : ''}: ${s.widgets} elements${s.warnings.length ? '\n' + s.warnings.map(w => `  ! ${w}`).join('\n') : ''}`)
     ]
     if (res.tokens.length) {
       lines.push('', `New design tokens: ${res.tokens.map(t => `${t.name} (${t.type})`).join(', ')}`)
     }
     if (res.images) {
       lines.push('', `Uploaded ${res.images} images.`)
+    }
+    if (res.notes && res.notes.length) {
+      lines.push('', 'Menus and tabs:', ...res.notes.map(n => `- ${n}`))
     }
     if (res.warnings.length) {
       lines.push('', 'Warnings:', ...res.warnings.map(w => `- ${w}`))
