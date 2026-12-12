@@ -1,4 +1,4 @@
-import { extractDesignTokens, hasDesignSystem } from '../../vendor/editor.js'
+import { extractDesignTokens, hasDesignSystem, applyMenus, getMenuItemQids } from '../../vendor/editor.js'
 import { toFileName } from './html.js'
 
 /**
@@ -95,7 +95,12 @@ export function buildFragment (model, parsed, options = {}) {
 
     addGroups(app.groups || {}, widgetIds, fragment.groups, getUUID)
 
+    // the items of a menu are no widgets: the menu opens their screens
+    const menuQids = getMenuItemQids(app.widgets)
     links.forEach(link => {
+      if (menuQids.has(link.qid)) {
+        return
+      }
       const widget = Object.values(fragment.widgets).find(w => w._sourceId === link.qid && screen.children.includes(w.id))
       if (widget) {
         pendingLinks.push({ from: widget.id, to: link.to, screen: screen.name })
@@ -117,10 +122,29 @@ export function buildFragment (model, parsed, options = {}) {
     fragment.lines[id] = { id, from: link.from, to, points: [], event: 'click' }
   })
 
+  // a menu the screens share: one screen with the menu and a section, a page
+  // per item (see MenuImport). update_screens only links the menu items.
+  const menus = applyMenus(fragment, report.map(r => r.id), {
+    getUUID,
+    otherScreens: model.screens,
+    shareMenus: replace.filter(Boolean).length === 0
+  })
+  report.forEach(r => {
+    const screen = fragment.screens[r.id]
+    r.name = screen.name
+    r.widgets = screen.children.length
+    r.page = !!screen.segment
+  })
+  Object.values(fragment.screens).forEach(screen => {
+    if (!report.some(r => r.id === screen.id)) {
+      report.push({ id: screen.id, name: screen.name, requested: screen.name, replaces: null, widgets: screen.children.length, page: !!screen.segment, warnings: [] })
+    }
+  })
+
   linkDesignTokens(model, fragment)
   ;[fragment.screens, fragment.widgets, fragment.groups].forEach(removePrivateKeys)
   fragment.lastUUID = lastUUID
-  return { fragment, screens: report, warnings }
+  return { fragment, screens: report, warnings, notes: menus.notes }
 }
 
 /**

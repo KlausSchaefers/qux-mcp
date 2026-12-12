@@ -366,3 +366,47 @@ test('Renderer.parse() reaches no network', { skip: !hasChromium && 'no Chromium
     server.close()
   }
 })
+
+test('a menu the screens share becomes one screen with the menu, a section and a page per item', { skip: !hasChromium && 'no Chromium' }, async () => {
+  const names = ['Dashboard', 'Orders', 'Customers']
+  const page = active => `<!DOCTYPE html><html><head><style>
+    *{box-sizing:border-box;margin:0} body{width:1280px;display:flex;min-height:800px;font-family:sans-serif}
+    aside{width:220px;padding:16px;border-right:1px solid #e2e8f0} nav{display:flex;flex-direction:column;gap:4px}
+    nav a{padding:8px 12px;border-radius:8px;color:#64748b} nav a.active{background:#eef2ff;color:#4f46e5}
+    main{flex:1;padding:32px}</style></head><body>
+    <aside><div>Northwind</div><nav>${names.map(n => `<a ${n === active ? 'class="active" ' : ''}data-link="${n}">${n}</a>`).join('')}</nav></aside>
+    <main><h1>${active}</h1><p data-link="Orders">See the orders of ${active}</p></main></body></html>`
+  const parsed = []
+  for (const name of names) {
+    const { html, links } = prepareHTML(page(name))
+    parsed.push({ name, app: await renderer.parse(html, 1280, 800, {}), links })
+  }
+  const model = { screens: {}, widgets: {}, groups: {}, lines: {}, lastUUID: 10000 }
+  const { fragment, screens, notes } = buildFragment(model, parsed)
+
+  const shell = Object.values(fragment.screens).find(s => s.props.start)
+  assert.equal(shell.name, 'App')
+  const nav = fragment.widgets[shell.children.find(id => fragment.widgets[id].type === 'NavBar')]
+  const section = fragment.widgets[shell.children.find(id => fragment.widgets[id].type === 'ScreenSegment')]
+  assert.deepEqual(nav.props.navigation.map(i => i.label), names)
+  assert.equal(nav.props.databinding.default, section.props.databinding.default)
+  assert.deepEqual(Object.keys(section.props.tabScreens), names)
+  assert.ok(section.x - shell.x >= 219 && section.x - shell.x <= 221, `section at ${section.x - shell.x}`)
+  // the copies of the menu are gone, the pages have only their content
+  assert.equal(Object.values(fragment.widgets).filter(w => w.type === 'NavBar').length, 1)
+  names.forEach(name => {
+    const page = fragment.screens[section.props.tabScreens[name]]
+    assert.equal(page.segment, true)
+    assert.equal(page.name, name)
+    assert.ok(page.children.map(id => fragment.widgets[id].props.label).includes(name))
+  })
+  // the link of the text opens the screen with the menu, the items are no links
+  const lines = Object.values(fragment.lines)
+  assert.equal(lines.length, 3)
+  assert.ok(lines.every(l => l.to === shell.id))
+  assert.ok(lines.every(l => l.setData[0].path === nav.props.databinding.default && l.setData[0].value === 'Orders'))
+  assert.equal(screens.length, 4)
+  assert.match(notes[0], /sidebar menu shared by 3 screens/)
+  assert.ok(Object.values(fragment.widgets).every(w => !Object.keys(w).some(k => k.startsWith('_'))))
+  assert.ok(nav.props.navigation.every(i => i.link === undefined && i.qid === undefined))
+})
