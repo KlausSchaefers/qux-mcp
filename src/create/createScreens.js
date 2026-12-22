@@ -126,12 +126,13 @@ async function importScreens ({ client, renderer, appRef, screens, images = [], 
   }
 
   const uploaded = await uploadUsedImages(client, model.id, parsed, files)
-  const { fragment, screens: created, warnings } = buildFragment(model, parsed, { images: uploaded, replace: replaced })
+  const { fragment, screens: created, warnings, notes } = buildFragment(model, parsed, { images: uploaded, replace: replaced })
   await client.addScreens(model.id, fragment)
   return {
     app: model,
     screens: created,
     warnings: failed.concat(warnings),
+    notes: notes || [],
     tokens: Object.values(fragment.designtokens),
     images: uploaded.size
   }

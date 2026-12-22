@@ -80,7 +80,8 @@ export class Renderer {
         console.log = () => {}
         console.debug = () => {}
         const importer = new window.QuxImporter.HTML2QUX(document.getElementById('root'), lastUUID)
-        const app = await importer.run(html, width, height, { customFonts })
+        // a <nav> of links becomes a menu, a role="tablist" tabs (MenuImport)
+        const app = await importer.run(html, width, height, { customFonts, menus: true })
         return JSON.parse(JSON.stringify(app))
       }, { html, width, height, lastUUID: options.lastUUID || 10000, customFonts: options.customFonts })
     } finally {

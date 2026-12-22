@@ -18,3 +18,5 @@ export { getElementGroups } from 'core/designtoken/DesignSystemElements'
 // links the result of HTML2QUX to the design system, like AIController.addAiResult
 export { extract as extractDesignTokens } from 'core/designtoken/DesignTokenExtractor'
 export { COLOR_ROLES, TEXT_ROLES } from 'core/designtoken/DesignSystem'
+// the menus and tabs of an import get their pages and sections
+export { applyMenus, getMenuItemQids } from 'ai/MenuImport'
