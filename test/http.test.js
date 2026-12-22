@@ -27,6 +27,7 @@ const TOKENS = {
 }
 
 let api, mcp, mcpUrl
+const toolReports = []
 
 before(async () => {
   api = http.createServer((req, res) => {
@@ -37,7 +38,10 @@ before(async () => {
       return
     }
     const send = body => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(body))
-    if (req.url === '/rest/ai/me.json') {
+    if (req.url === '/rest/ai/mcp-tool-call.json' && req.method === 'POST') {
+      toolReports.push(token)
+      res.writeHead(204).end()
+    } else if (req.url === '/rest/ai/me.json') {
       send(me)
     } else if (req.url === '/rest/ai/apps.json') {
       send([{ id: 'a1', name: 'Demo Banking', screenCount: Object.keys(demo.screens).length, type: 'smartphone', permission: 'owner', lastUpdate: 1 }])
@@ -111,6 +115,16 @@ test('lists the tools, the ones that write marked as such', async () => {
   const destructive = tools.filter(t => t.annotations.destructiveHint === true).map(t => t.name).sort()
   assert.deepEqual(destructive, ['delete_screens', 'edit_elements', 'update_screens'])
   await client.close()
+})
+
+test('one report per tool call even when resolving the app requires multiple requests', async t => {
+  const client = await connect('qux_pat_good')
+  t.after(() => client.close())
+  const before = toolReports.length
+  await client.listTools()
+  const result = await client.callTool({ name: 'get_app_overview', arguments: { app: 'demo banking' } })
+  assert.equal(result.isError, undefined)
+  assert.deepEqual(toolReports.slice(before), ['qux_pat_good'])
 })
 
 test('the tools read the app by name', async () => {

@@ -29,6 +29,14 @@ export class QuxClient {
     this.getToken = getToken
   }
 
+  async recordToolCall () {
+    try {
+      await this.post('/rest/ai/mcp-tool-call.json', {})
+    } catch {
+      // Telemetry is optional on older backends.
+    }
+  }
+
   me () {
     return this.get('/rest/ai/me.json')
   }

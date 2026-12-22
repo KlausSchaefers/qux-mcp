@@ -82,6 +82,7 @@ export function createMcpServer ({ client, imageUrl: signImageUrl, renderer }) {
       annotations: { readOnlyHint: true, openWorldHint: false, ...(config.annotations || {}) }
     }, async (args) => {
       try {
+        void client.recordToolCall?.()
         return await handler(args)
       } catch (err) {
         return toError(err)
